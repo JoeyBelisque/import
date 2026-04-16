@@ -37,46 +37,49 @@ function pickSheet(workbook, expectedName) {
   
   return null;
 }
-
 function normalizeColumnNames(row) {
-  // Cria um mapa de coluna original → valor, com chaves normalizadas
   const columnMap = {};
-  
-  for (const [key, value] of Object.entries(row)) {
-    // Normaliza: lowercase, remove acentos, espaços extras
-    const normalized = key
+
+  // Função auxiliar pra limpeza agressiva (anti-encoding zoado)
+  const normalizeKey = (key) =>
+    key
       .toLowerCase()
       .trim()
       .normalize('NFD')
-      .replace(/[\u0300-\u036f]/g, '') // Remove acentos
-      .replace(/[^\w\s]/g, '') // Remove caracteres especiais (mantém apenas letras, números, underscores)
-      .replace(/\s+/g, '_') // Espaços vira underline
-      .replace(/_+/g, '_'); // Multiple underscores viram um
-    
+      .replace(/[\u0300-\u036f]/g, '') // remove acento
+      .replace(/[º°]/g, 'o') // 👈 resolve Nº / N°
+      .replace(/[^a-z0-9\s]/g, '') // remove lixo estranho
+      .replace(/\s+/g, '_')
+      .replace(/_+/g, '_');
+
+  // Versão ainda mais agressiva (fallback)
+  const normalizeLoose = (key) =>
+    key.toLowerCase().replace(/[^a-z]/g, '');
+
+  // 🔍 Mapeia colunas normalizadas
+  for (const [key, value] of Object.entries(row)) {
+    const normalized = normalizeKey(key);
     columnMap[normalized] = value;
   }
 
-  // Mapeia os nomes conhecidos para os campos esperados
+  // 🧠 Debug útil (pode deixar)
+  console.log("[IMPORT] Colunas detectadas:", Object.keys(columnMap));
+
   const fieldMap = {
-    'matricula':     ['matricula', 'matricula'],
-    'lacre':         ['lacre'],
-    'marca':         ['marca'],
-    // Headsets: a coluna do Excel costuma vir como "Nº SÉRIE" (ou variações).
-    // Como normalizamos removendo acentos/caracteres especiais, isso pode virar
-    // chaves do tipo "n_serie", "nserie", "n_de_serie", etc.
-    'numero_serie': [
+    matricula: ['matricula'],
+    lacre: ['lacre'],
+    marca: ['marca'],
+    numero_serie: [
       'numero_serie',
       'numero_de_serie',
       'n_serie',
-      'nserie', // "nºserie" (sem espaço) normaliza para "nserie"
-      'n_de_serie', // "nº de série"
-      'no_serie', // variação sem "º"
+      'nserie',
+      'n_de_serie',
+      'no_serie', // 👈 agora funciona por causa do replace
       'num_serie',
       'ns',
     ],
-    // Computadores usam "Nº SÉRIE" na planilha (ex.: "Nº SÉRIE", "nº série", "N. série"),
-    // que normaliza (acentos/º removidos) para algo como "n_serie".
-    'serial_number': [
+    serial_number: [
       'serial_number',
       'serial',
       'sn',
@@ -84,17 +87,17 @@ function normalizeColumnNames(row) {
       'no_serie',
       'num_serie',
       'ns',
-      // Algumas planilhas podem reutilizar o nome "numero_serie" mesmo em computadores.
       'numero_serie',
     ],
-    'status':        ['status'],
-    'observacoes':   ['observacoes', 'obs'],
-    'pa':            ['pa', 'p_a'],
-    'hostname':      ['hostname', 'host'],
+    status: ['status'],
+    observacoes: ['observacoes', 'obs'],
+    pa: ['pa', 'p_a'],
+    hostname: ['hostname', 'host'],
   };
 
-  // Agrupa valores pelos campos esperados
   const result = {};
+
+  // 🎯 Mapeamento normal
   for (const [fieldName, aliases] of Object.entries(fieldMap)) {
     for (const alias of aliases) {
       if (alias in columnMap) {
@@ -104,28 +107,39 @@ function normalizeColumnNames(row) {
     }
   }
 
-  // Heurística defensiva (útil quando o Excel vem com codificação diferente):
-  // se a coluna do "nº série" não bate exatamente com os aliases (ex.: "N} SÉRIE"),
-  // tenta mapear qualquer cabeçalho que pareça "número/numero" + "serie".
   const keys = Object.keys(columnMap);
-  if (result.numero_serie == null || result.numero_serie === '') {
-    const candidates = keys
-      .filter((k) => k.includes('serie') && (k.startsWith('n') || k.startsWith('num') || k.includes('numero')))
-      .sort();
-    if (candidates.length > 0) {
-      result.numero_serie = columnMap[candidates[0]];
-    }
-  }
-  if (result.serial_number == null || result.serial_number === '') {
-    const candidates = keys
-      .filter((k) => (k.includes('serial') || k.startsWith('sn') || k.includes('serie')) && (k.startsWith('n') || k.startsWith('num') || k.includes('numero') || k.includes('sn')))
-      .sort();
-    if (candidates.length > 0) {
-      result.serial_number = columnMap[candidates[0]];
+
+  // 🔥 FALLBACK FORTE (resolve Debian 100%)
+  if (!result.numero_serie) {
+    const found = keys.find((k) => {
+      const clean = normalizeLoose(k);
+      return (
+        clean.includes("serie") &&
+        (clean.includes("n") || clean.includes("num") || clean.includes("numero"))
+      );
+    });
+
+    if (found) {
+      console.log("[MAP] numero_serie detectado automaticamente:", found);
+      result.numero_serie = columnMap[found];
     }
   }
 
-  // Adiciona qualquer campo extra que não foi mapeado
+  if (!result.serial_number) {
+    const found = keys.find((k) => {
+      const clean = normalizeLoose(k);
+      return (
+        (clean.includes("serial") || clean.includes("sn") || clean.includes("serie"))
+      );
+    });
+
+    if (found) {
+      console.log("[MAP] serial_number detectado automaticamente:", found);
+      result.serial_number = columnMap[found];
+    }
+  }
+
+  // mantém extras
   for (const [normalized, value] of Object.entries(columnMap)) {
     if (!Object.values(fieldMap).flat().includes(normalized)) {
       result[normalized] = value;
@@ -134,6 +148,7 @@ function normalizeColumnNames(row) {
 
   return result;
 }
+
 
 function parseRows(sheet) {
   const rows = XLSX.utils.sheet_to_json(sheet, { defval: "", raw: false });
