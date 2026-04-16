@@ -358,7 +358,10 @@ async function persistComputadores(computadores) {
 
 export async function importarPlanilha(buffer, mode = "validar") {
   // Fluxo legado para arquivo completo com duas abas ("headsets" e "computadores").
-  const workbook = XLSX.read(buffer, { type: "buffer" });
+  const workbook = XLSX.read(buffer, {
+  type: "buffer",
+  codepage: 65001 // 👈 força UTF-8
+});
 
   const headsetSheet = pickSheet(workbook, "headsets");
   const computadorSheet = pickSheet(workbook, "computadores");
